@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: pytest (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # The test suite's compile and test gates shell out to a real clang
+      # driver, and the AST passes need a libclang whose version is close to
+      # it. Installing both from apt keeps them consistent.
+      - name: Install clang and libclang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev
+          clang --version
+
+      - name: Install boundsmith
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Report the libclang in use
+        run: |
+          python - <<'PY'
+          import clang.cindex as ci
+          from boundsmith import astutil
+          astutil.parse  # import check
+          print("builtin include args:", astutil.builtin_include_args())
+          print("libclang loaded:", ci.conf.get_filename())
+          PY
+
+      - name: pytest
+        run: python -m pytest -v
+
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip ruff
+      - run: ruff check src tests
+      - run: ruff format --check --diff src tests || true

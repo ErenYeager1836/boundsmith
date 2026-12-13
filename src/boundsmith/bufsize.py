@@ -163,8 +163,10 @@ def _referenced_decl(arg: ci.Cursor) -> ci.Cursor | None:
     stack = [arg]
     while stack:
         node = stack.pop()
-        if node.kind in (ci.CursorKind.DECL_REF_EXPR, ci.CursorKind.MEMBER_REF_EXPR):
-            if node.referenced is not None:
-                return node.referenced
+        if (
+            node.kind in (ci.CursorKind.DECL_REF_EXPR, ci.CursorKind.MEMBER_REF_EXPR)
+            and node.referenced is not None
+        ):
+            return node.referenced
         stack.extend(node.get_children())
     return None

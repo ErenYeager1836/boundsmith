@@ -21,7 +21,7 @@ from .compiledb import CompilationDatabase
 from .edits import Edit, apply_edits, unified_diff
 from .report import Report, render_json, render_text
 from .transforms import DEFAULT_PASSES, PASSES, run_passes
-from .verify import LEVEL_COMPILE, LEVEL_FULL, LEVEL_NONE, LEVELS, Verifier, VerificationUnavailable
+from .verify import LEVEL_COMPILE, LEVEL_FULL, LEVEL_NONE, LEVELS, VerificationUnavailable, Verifier
 
 _SOURCE_EXTS = {".c", ".cc", ".cpp", ".cxx", ".c++"}
 
@@ -234,11 +234,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.apply:
+        # With --json, stdout must stay parseable, so progress goes to stderr.
+        stream = sys.stderr if args.json else sys.stdout
         changed = _apply(to_emit)
         for path in changed:
-            print(f"boundsmith: rewrote {os.path.relpath(path, root)}")
+            print(f"boundsmith: rewrote {os.path.relpath(path, root)}", file=stream)
         if not changed:
-            print("boundsmith: nothing to apply")
+            print("boundsmith: nothing to apply", file=stream)
 
     if args.json:
         print(render_json(report))

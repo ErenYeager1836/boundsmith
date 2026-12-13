@@ -33,7 +33,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 from .compiledb import CompilationDatabase, CompileCommand
-from .edits import Edit, apply_edits
+from .edits import Edit, OverlappingEditError, apply_edits
 from .transforms.base import Candidate
 
 #: Verification depth.
@@ -280,7 +280,16 @@ class Verifier:
 
         source_paths = sorted({e.path for e in edits})
         try:
-            self._stage(edits)
+            try:
+                self._stage(edits)
+            except OverlappingEditError as exc:
+                # Two rewrites want to edit the same bytes. Neither can be
+                # applied without silently discarding the other, so this is a
+                # rejection, not a crash.
+                return VerifyResult(
+                    False,
+                    [GateResult("stage", False, f"conflicting rewrites: {exc}")],
+                )
             gates = [self._compile_gate(source_paths)]
             if self.level == LEVEL_FULL and gates[0].ok:
                 gates.append(self._build_gate())

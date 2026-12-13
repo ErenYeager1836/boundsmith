@@ -77,7 +77,7 @@ def apply_edits(data: bytes, edits: list[Edit]) -> bytes:
         return data
 
     ordered = sorted(edits, key=lambda e: (e.start, e.end))
-    for prev, cur in zip(ordered, ordered[1:]):
+    for prev, cur in zip(ordered, ordered[1:], strict=False):
         # Insertions at the same point are allowed; real range overlap is not.
         if cur.start < prev.end:
             raise OverlappingEditError(
