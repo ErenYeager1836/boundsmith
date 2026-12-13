@@ -12,7 +12,7 @@ PASSES = {
     "span": span,
 }
 
-DEFAULT_PASSES = ("cstring",)
+DEFAULT_PASSES = ("cstring", "span")
 
 __all__ = [
     "PASSES",
