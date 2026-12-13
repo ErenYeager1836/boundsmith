@@ -26,25 +26,24 @@
 This is not a static analyzer. There is no finding list, no severity column, no SARIF.
 It produces a patch:
 
-```diff
-$ boundsmith tests/ptest.c --verify full --test-cmd 'make check' --diff
+Real output, from the [mpc demonstration](#real-world-demonstration) below:
 
---- a/tests/ptest.c
-+++ b/tests/ptest.c
-@@ -114,9 +114,9 @@ void pt_assert_run(int result, const char* expr, const char* file, int line) {
-   } else {
+```diff
 -    sprintf(assert_err_buff,
-+    snprintf(assert_err_buff, sizeof(assert_err_buff),
-       "        %i. Assert [ %s ] (%s:%i)\n",
-       assert_err_num+1, expr, file, line );
+-      "        %i. Assert [ %s ] (%s:%i)\n",
+-      assert_err_num+1, expr, file, line );
 -    strcat(assert_err, assert_err_buff);
++    snprintf(assert_err_buff, sizeof(assert_err_buff), "        %i. Assert [ %s ] (%s:%i)\n", assert_err_num+1, expr, file, line);
 +    strncat(assert_err, assert_err_buff, sizeof(assert_err) - strlen(assert_err) - 1);
 ```
 
-The defining feature is the sentence after the patch:
+Note the second line: boundsmith re-emits the argument list on one line, so a multi-line
+call is reflowed. That is cosmetic, but it is in your diff; run your formatter afterwards.
+
+Every hunk comes with its justification and the gates it passed:
 
 ```
-VERIFIED (7)
+VERIFIED (10)
   tests/ptest.c:117  [BS003]  in pt_assert_run()
     why:    sprintf() performs no bounds check. Destination size is known:
             var 'assert_err_buff' declared as 'char[2048]' (2048 bytes).
@@ -307,6 +306,70 @@ $ cd /tmp/copy/build && ctest
 boundsmith refuses to run the full gate when it detects such a directory, and tells you
 how to fix it (configure a fresh build directory inside the workspace). This is a hard
 error, not a warning.
+
+---
+
+## Real-world demonstration
+
+Two real projects, both run with the full compile + build + test gate. Reproduce either
+with the scripts in [`demo/`](demo/): each clones the project at the pinned commit,
+establishes its baseline, and runs boundsmith.
+
+### orangeduck/mpc: rewrites verified and applied
+
+| | |
+| :--- | :--- |
+| Project | [orangeduck/mpc](https://github.com/orangeduck/mpc), a parser-combinator library (BSD-2) |
+| Commit | `1049534fc56b1971345c7aaa792dea55d6f9b7bc` |
+| Files analysed | `mpc.c` and `tests/*.c` (7 translation units, one `compile_commands.json` entry each) |
+| Baseline (pristine) | compile, build and test all pass: 4 suites, 30 tests, 142 asserts |
+| **Proposed** | **10**: 4 x `strcpy`, 4 x `sprintf`, 2 x `strcat` |
+| **Verified and applied** | **10** (compile, build and test gates all passed for each, and for the set together) |
+| **Rejected** | **0** |
+| Skipped (refused) | **50**: 44 pointer destinations with no recoverable size (mpc allocates its strings on the heap), 5 destinations that are not a plain variable or member access (e.g. `xs[0]`, `*o`), 1 array parameter |
+| After applying | 1 file changed (`tests/ptest.c`, +10/-15); rebuilt from clean: still **4/4 suites, 30/30 tests, 142/142 asserts** |
+| Re-run after applying | 0 candidates: the rewrite is a fixed point |
+
+All 10 landed in mpc's own test harness (`tests/ptest.c`), into fixed
+`static char[2048]` buffers. **None landed in the library itself (`mpc.c`)**, because the
+library builds its strings on the heap and boundsmith refuses a destination whose size it
+cannot read from a declaration. That is the honest shape of the result: the tool bounded
+the calls it could prove, and left 50 it could not. It did not make mpc's library any
+safer.
+
+Two things about the setup, stated plainly. mpc's Makefile defaults to `-ansi` (C89), where
+glibc hides the C99 `snprintf` these rewrites need; its `STD` variable is explicitly
+overridable, so the demonstration builds it as `-std=c99`. And the compilation database is
+hand-generated to mirror mpc's own test compile line, since mpc uses plain Make.
+
+### DaveGamble/cJSON: the harness rejected the only candidate
+
+| | |
+| :--- | :--- |
+| Project | [DaveGamble/cJSON](https://github.com/DaveGamble/cJSON) (MIT) |
+| Commit | `6d9f2443ab071f86e5d9b43025a40929ec41c46c` |
+| Baseline (pristine) | compile, build and test pass: 19/19 ctest |
+| Proposed | 1 (`sprintf` into `static char version[15]` in `cJSON_Version()`) |
+| Verified | 0 |
+| **Rejected** | **1**, by the compile gate |
+| Skipped (refused) | 16: 12 pointer destinations with no recoverable size (byte-pointer casts over heap buffers), 4 `sprintf` calls whose result is used (`length = sprintf(...)`) |
+| Result | cJSON left unchanged |
+
+The rewrite is correct C99 and would have been emitted by any tool that does not
+recompile it. cJSON builds with `-std=c89 -pedantic -Werror`, where glibc does not declare
+`snprintf`, so the project's real flags turn the rewrite into
+`error: implicit declaration of function 'snprintf'`. The harness caught it and nothing
+was written. This is the case that justifies the verification step, and it is also a
+limit: for a C89 project the tool has nothing safe to offer.
+
+### Projects tried
+
+| Project | Outcome |
+| :--- | :--- |
+| cJSON | 1 candidate, rejected by the compile gate (above) |
+| mpc | 10 candidates, all verified and applied (above) |
+| inih, log.c | no applicable calls found by a `grep` for `strcpy/strcat/sprintf/gets`; not run |
+| tomlc99, ccronexpr | a handful of calls each, found by `grep` but **not run through boundsmith** |
 
 ---
 
