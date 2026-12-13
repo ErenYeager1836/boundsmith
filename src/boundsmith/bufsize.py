@@ -21,6 +21,7 @@ buffer -- a wrong rewrite that still compiles and still passes most tests.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import clang.cindex as ci
@@ -37,17 +38,28 @@ _BYTE_KINDS = {
 }
 
 
+#: A C-style cast to a byte pointer, e.g. ``(char*)`` or ``(const unsigned char *)``.
+#: Only byte pointers are accepted, because the bound we emit is in bytes and
+#: ``sizeof(array)`` is only the element count for byte element types.
+_BYTE_PTR_CAST_RE = re.compile(
+    r"^\(\s*(?:const\s+|volatile\s+|unsigned\s+|signed\s+)*char\s*\*\s*\)\s*(?P<rest>.+)$",
+    re.DOTALL,
+)
+
+
 @dataclass(frozen=True)
 class BufferSize:
     """A statically known destination buffer."""
 
-    #: Source text of the destination, e.g. ``buf`` or ``cfg->name``.
+    #: Source text to emit as the destination argument. This keeps any cast the
+    #: original call had, so the rewritten call is typed exactly as before.
     expr: str
     #: Number of bytes, known at compile time.
     size: int
     #: The expression boundsmith will emit for the bound. ``sizeof`` is
     #: preferred over the literal so the rewrite stays correct if the
-    #: declaration's extent later changes.
+    #: declaration's extent later changes. It is spelled on the *uncast*
+    #: operand, because ``sizeof((char *)buf)`` is the pointer size.
     size_expr: str
     #: How the size was established, for the report.
     origin: str
@@ -71,31 +83,41 @@ def infer(unit: TranslationUnit, arg: ci.Cursor) -> BufferSize | Unknown:
     recovered from the declaration it references.
     """
     text = unit.text(arg).strip()
+    dest_expr = text
 
-    # Strip one layer of redundant parentheses: `(buf)` is still simple.
+    # A cast to a byte pointer does not change which object is designated nor
+    # its size in bytes, so it can be looked through. The cast is kept in the
+    # emitted destination, but `sizeof` must be spelled on the operand --
+    # `sizeof((char *)buf)` would be the pointer size.
+    cast = _BYTE_PTR_CAST_RE.match(text)
+    if cast:
+        text = cast.group("rest").strip()
+
+    # Strip redundant parentheses: `(buf)` is still simple.
     while text.startswith("(") and text.endswith(")") and len(text) > 2:
         text = text[1:-1].strip()
 
     if not SIMPLE_LVALUE_RE.match(text):
         return Unknown(
-            f"destination {text!r} is not a plain variable or member access, so the "
-            "buffer it designates cannot be resolved statically"
+            f"destination {dest_expr!r} is not a plain variable or member access, "
+            "optionally behind a byte-pointer cast, so the buffer it designates cannot "
+            "be resolved statically"
         )
 
     decl = _referenced_decl(arg)
     if decl is None:
-        return Unknown(f"destination {text!r} does not resolve to a declaration")
+        return Unknown(f"destination {dest_expr!r} does not resolve to a declaration")
 
     if decl.kind == ci.CursorKind.PARM_DECL:
         return Unknown(
-            f"destination {text!r} is a function parameter; C adjusts array parameters to "
+            f"destination {dest_expr!r} is a function parameter; C adjusts array parameters to "
             "pointers, so the declared extent is not the buffer's real size at this point "
             "(sizeof would yield the pointer size). Size is caller-owned and unknown here"
         )
 
     if decl.kind not in (ci.CursorKind.VAR_DECL, ci.CursorKind.FIELD_DECL):
         return Unknown(
-            f"destination {text!r} resolves to a {decl.kind.name}, which boundsmith does "
+            f"destination {dest_expr!r} resolves to a {decl.kind.name}, which boundsmith does "
             "not reason about"
         )
 
@@ -103,36 +125,36 @@ def infer(unit: TranslationUnit, arg: ci.Cursor) -> BufferSize | Unknown:
 
     if decl_type.kind == ci.TypeKind.VARIABLEARRAY:
         return Unknown(
-            f"destination {text!r} is a variable-length array; its extent is a runtime "
+            f"destination {dest_expr!r} is a variable-length array; its extent is a runtime "
             "value, not a compile-time constant"
         )
     if decl_type.kind == ci.TypeKind.INCOMPLETEARRAY:
         return Unknown(
-            f"destination {text!r} is an array of unspecified length; the definition that "
+            f"destination {dest_expr!r} is an array of unspecified length; the definition that "
             "fixes its extent is not visible in this translation unit"
         )
     if decl_type.kind == ci.TypeKind.POINTER:
         return Unknown(
-            f"destination {text!r} is a pointer, not an array; the allocation it points at "
+            f"destination {dest_expr!r} is a pointer, not an array; the allocation it points at "
             "has no size recoverable from the AST"
         )
     if decl_type.kind != ci.TypeKind.CONSTANTARRAY:
         return Unknown(
-            f"destination {text!r} has type {decl.type.spelling!r}, which is not a "
+            f"destination {dest_expr!r} has type {decl.type.spelling!r}, which is not a "
             "fixed-extent array"
         )
 
     element = decl_type.element_type.get_canonical()
     if element.kind not in _BYTE_KINDS:
         return Unknown(
-            f"destination {text!r} has element type {decl_type.element_type.spelling!r}; "
+            f"destination {dest_expr!r} has element type {decl_type.element_type.spelling!r}; "
             "boundsmith only bounds byte arrays, where sizeof equals the element count"
         )
 
     count = decl_type.element_count
     if count is None or count < 2:
         return Unknown(
-            f"destination {text!r} has extent {count}; too small for a bounded string "
+            f"destination {dest_expr!r} has extent {count}; too small for a bounded string "
             "operation to be meaningful"
         )
 
@@ -140,7 +162,7 @@ def infer(unit: TranslationUnit, arg: ci.Cursor) -> BufferSize | Unknown:
     # definition we cannot see the completion of is not reachable here because
     # the canonical type would be INCOMPLETEARRAY.
     return BufferSize(
-        expr=text,
+        expr=dest_expr,
         size=count,
         size_expr=f"sizeof({text})",
         origin=(

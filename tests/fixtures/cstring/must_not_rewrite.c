@@ -95,3 +95,18 @@ void incomplete(const char *src)
 {
     strcpy(g_incomplete, src);
 }
+
+/* 11. A cast whose operand is a non-byte array. sizeof(words) is 64, not the
+ *     usable character count the programmer intends, so the bound would be
+ *     wrong in units even though it is a known number. */
+void wide_cast(const char *src)
+{
+    int words[16];
+    strcpy((char *)words, src);
+}
+
+/* 12. A byte-pointer cast over a plain pointer is still a plain pointer. */
+void cast_over_pointer(char *dst, const char *src)
+{
+    strcpy((char *)dst, src);
+}

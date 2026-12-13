@@ -54,3 +54,21 @@ void global_copy(const char *src)
 {
     strcpy(g_label, src);
 }
+
+/* A cast to a byte pointer does not change which object is designated, nor
+ * its size in bytes, so it can be looked through. The cast is preserved in
+ * the rewrite and sizeof is spelled on the operand -- sizeof((char *)raw)
+ * would be the pointer size. */
+void cast_dest(const char *src)
+{
+    unsigned char raw[40];
+    strcpy((char *)raw, src);
+    printf("%s\n", (char *)raw);
+}
+
+void cast_dest_sprintf(const char *src, int id)
+{
+    unsigned char raw[40];
+    sprintf((char *)raw, "%s-%d", src, id);
+    printf("%s\n", (char *)raw);
+}

@@ -216,10 +216,18 @@ class Verifier:
         return GateResult("compile", True, f"{len(source_paths)} translation unit(s)")
 
     def _mirror_directory(self, entry: CompileCommand) -> str:
+        """Working directory for a compile command, inside the workspace.
+
+        A compilation database usually records a build directory. It need not
+        have been copied (it may not even exist any more), but the compiler
+        still has to be able to chdir into it, so create it on demand.
+        """
         try:
-            return self._mirror(entry.directory)
+            mirrored = self._mirror(entry.directory)
         except VerificationUnavailable:
             return self.workspace
+        os.makedirs(mirrored, exist_ok=True)
+        return mirrored
 
     def _fallback_argv(self, mirrored: str) -> list[str]:
         is_cxx = os.path.splitext(mirrored)[1].lower() in {
@@ -260,6 +268,9 @@ class Verifier:
             self.baseline = VerifyResult(True, [GateResult("baseline", True, "skipped")])
             return self.baseline
 
+        if self.level == LEVEL_FULL:
+            self._reject_stale_build_dirs()
+
         gates = [self._compile_gate(source_paths)]
         if self.level == LEVEL_FULL:
             gates.append(self._build_gate())
@@ -272,6 +283,50 @@ class Verifier:
                 f"attribute any failure to a rewrite -- {result.detail}"
             )
         return result
+
+    def _reject_stale_build_dirs(self) -> None:
+        """Refuse to run if a copied build directory points at the original tree.
+
+        A configured CMake (or Ninja, or Autotools) build directory records
+        absolute paths. Copied into the workspace, it still refers to the real
+        project, so ``ctest`` in the copy would rebuild and test the
+        *unmodified* sources -- the gate would pass for every candidate,
+        including ones that do not even compile, and boundsmith would report
+        confident nonsense.
+
+        A vacuous gate is worse than no gate, so this is a hard error with
+        instructions rather than a warning.
+        """
+        offenders: list[str] = []
+        for root, dirs, files in os.walk(self.workspace):
+            dirs[:] = [d for d in dirs if d not in {".git", "__pycache__"}]
+            for name in ("CMakeCache.txt", "build.ninja", "config.status"):
+                if name not in files:
+                    continue
+                path = os.path.join(root, name)
+                if self._references_outside_workspace(path):
+                    offenders.append(os.path.relpath(path, self.workspace))
+
+        if offenders:
+            listed = ", ".join(sorted(offenders)[:4])
+            raise VerificationUnavailable(
+                "the project contains a configured build directory that records absolute "
+                f"paths to the original source tree ({listed}). Copied into the "
+                "verification workspace it would build and test the ORIGINAL sources, so "
+                "every candidate would pass a gate that checked nothing. Make --test-cmd "
+                "configure a fresh build directory inside the workspace (for CMake: "
+                "'cmake -S . -B bs-verify && cmake --build bs-verify && ctest --test-dir "
+                "bs-verify'), or remove the stale build directory before running"
+            )
+
+    def _references_outside_workspace(self, path: str) -> bool:
+        try:
+            with open(path, "rb") as fh:
+                blob = fh.read(400_000)
+        except OSError:  # pragma: no cover
+            return False
+        needle = os.fsencode(self.project_root)
+        return needle in blob
 
     def verify(self, edits: list[Edit]) -> VerifyResult:
         """Verify one candidate (or a combined set) in isolation."""

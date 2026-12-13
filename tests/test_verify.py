@@ -336,3 +336,59 @@ def test_two_rewrites_of_the_same_bytes_are_rejected_not_crashed(tmp_path):
     assert one.verdict == "rejected"
     assert two.verdict == "rejected"
     assert "conflicting rewrites" in one.verdict_detail
+
+
+# -- the vacuous-gate guard ----------------------------------------------
+
+
+@requires_clang
+def test_a_stale_configured_build_directory_is_refused(tmp_path):
+    """A gate that tests the original tree would pass everything.
+
+    A configured build directory records absolute paths. Copied into the
+    workspace it still refers to the real project, so the test command would
+    rebuild and test unmodified sources and every candidate would "pass".
+    That is worse than no gate at all, so it must be a hard error.
+    """
+    project = _make_project(tmp_path)
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "CMakeCache.txt").write_text(
+        f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path}\n"
+    )
+
+    with (
+        Verifier(project["root"], level=LEVEL_FULL, test_cmd="sh run_tests.sh") as verifier,
+        pytest.raises(VerificationUnavailable) as excinfo,
+    ):
+        verifier.run_baseline([project["lib.c"]])
+
+    message = str(excinfo.value)
+    assert "build and test the ORIGINAL sources" in message
+    assert "bs-verify" in message, "the error must say how to fix it"
+
+
+@requires_clang
+def test_a_build_directory_with_no_absolute_paths_is_fine(tmp_path):
+    project = _make_project(tmp_path)
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "CMakeCache.txt").write_text("CMAKE_HOME_DIRECTORY:INTERNAL=.\n")
+
+    with Verifier(project["root"], level=LEVEL_FULL, test_cmd="sh run_tests.sh") as verifier:
+        result = verifier.run_baseline([project["lib.c"]])
+
+    assert result.ok
+
+
+@requires_clang
+def test_the_guard_does_not_fire_at_compile_level(tmp_path):
+    """The compile gate recompiles the mirrored file directly, so a stale
+    build directory cannot make it vacuous."""
+    project = _make_project(tmp_path)
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:INTERNAL={tmp_path}\n")
+
+    with Verifier(project["root"], level=LEVEL_COMPILE) as verifier:
+        assert verifier.run_baseline([project["lib.c"]]).ok
