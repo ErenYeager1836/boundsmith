@@ -72,6 +72,44 @@ def run(unit: TranslationUnit) -> TransformResult:
     return result
 
 
+#: Node kinds whose children are statement positions, where an expression's
+#: value is necessarily discarded. Kept deliberately short: ``IF_STMT`` and the
+#: loop statements are excluded because a call can sit in their *condition*
+#: (``if (strcpy(a, b)[0])``), where the value is live, and distinguishing that
+#: from an unbraced body is more subtlety than this gate needs.
+_STATEMENT_PARENTS = {
+    ci.CursorKind.COMPOUND_STMT,
+    ci.CursorKind.DEFAULT_STMT,
+    ci.CursorKind.LABEL_STMT,
+}
+
+
+def _same_node(a: ci.Cursor, b: ci.Cursor) -> bool:
+    return a.kind == b.kind and a.extent.start.offset == b.extent.start.offset
+
+
+def _value_is_discarded(call: ci.Cursor, parent: ci.Cursor | None) -> bool:
+    """True when the call sits where its result is thrown away.
+
+    The bounded replacements return ``int`` where the originals return
+    ``char *``, so a live result cannot be substituted textually. Being
+    conservative here costs a rewrite; being wrong changes what the program
+    computes.
+    """
+    if parent is None:
+        return False
+    if parent.kind in _STATEMENT_PARENTS:
+        return True
+    if parent.kind == ci.CursorKind.CASE_STMT:
+        # Children are [label value, substatement]. Only the substatement is a
+        # statement position; the label value must be a constant expression, so
+        # a call cannot legitimately appear there, but the index is checked
+        # rather than assumed.
+        children = list(parent.get_children())
+        return len(children) >= 2 and _same_node(children[1], call)
+    return False
+
+
 def _consider(
     unit: TranslationUnit, call: ci.Cursor, name: str
 ) -> tuple[Candidate, str | None] | Skipped:
@@ -109,7 +147,7 @@ def _consider(
 
     # (2) the return value must be discarded.
     parent = unit.parent_of(call)
-    if parent is None or parent.kind != ci.CursorKind.COMPOUND_STMT:
+    if not _value_is_discarded(call, parent):
         parent_kind = parent.kind.name if parent is not None else "<none>"
         return skip(
             f"call is not a discarded-value statement (parent is {parent_kind}); the "

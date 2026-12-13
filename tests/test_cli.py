@@ -182,5 +182,5 @@ def test_must_not_rewrite_fixture_yields_nothing_through_the_cli(tmp_path):
     result = _cli(str(dst), "--apply", "--json", "--no-colour", cwd=str(tmp_path))
     payload = json.loads(result.stdout)
     assert payload["summary"]["candidates"] == 0
-    assert payload["summary"]["skipped"] == 12
+    assert payload["summary"]["skipped"] == 13
     assert dst.read_bytes() == before

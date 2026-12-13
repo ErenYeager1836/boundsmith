@@ -72,3 +72,29 @@ void cast_dest_sprintf(const char *src, int id)
     sprintf((char *)raw, "%s-%d", src, id);
     printf("%s\n", (char *)raw);
 }
+
+/* A switch case, a default label and a goto label are all statement
+ * positions: the call's result is discarded there just as it is in a braced
+ * block. MUST rewrite. */
+void in_switch(int which, const char *src)
+{
+    char buf[36];
+    switch (which) {
+        case 1:
+            strcpy(buf, src);
+            break;
+        default:
+            strcpy(buf, "fallback");
+            break;
+    }
+    printf("%s\n", buf);
+}
+
+void after_label(const char *src)
+{
+    char buf[36];
+    goto target;
+target:
+    strcpy(buf, src);
+    printf("%s\n", buf);
+}

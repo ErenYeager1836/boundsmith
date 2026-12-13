@@ -110,3 +110,15 @@ void cast_over_pointer(char *dst, const char *src)
 {
     strcpy((char *)dst, src);
 }
+
+/* 13. An unbraced if-body. The call's value is discarded here, but libclang
+ *     reports the same IF_STMT parent for a call used as the *condition*, so
+ *     boundsmith refuses both rather than risk the second. A conservative
+ *     false negative, pinned so it stays conservative on purpose. */
+void unbraced_if(const char *src, int flag)
+{
+    char buf[16];
+    if (flag)
+        strcpy(buf, src);
+    printf("%s\n", buf);
+}
