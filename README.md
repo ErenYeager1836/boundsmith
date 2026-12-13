@@ -74,6 +74,11 @@ landscape and ran experiments against the tools installed on this machine
 | [**C2Rust**](https://github.com/immunant/c2rust) / Corrode | Transpile C to Rust. C2Rust's output is `unsafe` Rust that mirrors the C, providing no memory safety by itself; lifting it to safe Rust is the hard, partly-manual follow-on step. | **Different strategy** — leave the language vs. harden in place. Not a competitor, a fork in the road. |
 | Annex K / `strcpy_s`, `strlcpy`/`strlcat` | Bounded replacements for the unchecked calls. | These are *targets* a rewrite can aim at, not rewriters. boundsmith targets ISO C `snprintf`/`strncat` instead, because Annex K is optional and unimplemented on glibc, and `strlcpy` is non-standard. |
 
+**Not found.** I searched for Trail of Bits work on automated memory-safety rewriting of
+C/C++ and found no tool matching this description (what turned up was general C-to-Rust
+research that cites C2Rust). That is a statement about my search, not proof that none
+exists; if you know of one, I would like to compare against it.
+
 ### The measurement that justifies this tool
 
 Two experiments on this machine (clang 23.1.5), both reproducible in seconds.
